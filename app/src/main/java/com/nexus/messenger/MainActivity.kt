@@ -281,11 +281,15 @@ private fun SearchScreen(onOpenChat: (String) -> Unit) {
 private fun ChatScreen(chatId: String, onBack: () -> Unit) {
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
+    var messages by remember { mutableStateOf<List<NexusMessage>>(emptyList()) }
+    var text by remember { mutableStateOf("") }
+    var error by remember { mutableStateOf<String?>(null) }
     var mediaError by remember { mutableStateOf<String?>(null) }
     val mediaPicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
         if (uri != null) scope.launch {
             try {
                 val mime = context.contentResolver.getType(uri) ?: "application/octet-stream"
+                require(mime.startsWith("image/") || mime.startsWith("video/")) { "Можно отправлять только фото и видео." }
                 val bytes = context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
                     ?: error("Не удалось прочитать выбранный файл.")
                 NexusApi.sendAttachment(chatId, bytes, mime)
@@ -294,9 +298,6 @@ private fun ChatScreen(chatId: String, onBack: () -> Unit) {
             } catch (e: Exception) { mediaError = e.message ?: "Не удалось отправить файл." }
         }
     }
-    var messages by remember { mutableStateOf<List<NexusMessage>>(emptyList()) }
-    var text by remember { mutableStateOf("") }
-    var error by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(chatId) {
         while (true) {
             try { messages = NexusApi.messages(chatId); error = null }
@@ -318,7 +319,7 @@ private fun ChatScreen(chatId: String, onBack: () -> Unit) {
                             if (!message.content.isBlank()) Text(message.content, color = Ink)
                             if (!message.attachment_url.isNullOrBlank()) {
                                 Text(
-                                    if (message.attachment_type == "video") "▶ Видео" else "▧ Фото",
+                                    when (message.attachment_type) { "video" -> "▶ Видео"; "audio" -> "♫ Голосовое сообщение"; else -> "▧ Фото" },
                                     color = Color(0xFFBFD0FF),
                                     modifier = Modifier.clickable {
                                         runCatching {
