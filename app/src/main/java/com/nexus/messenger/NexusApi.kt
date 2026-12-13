@@ -73,6 +73,10 @@ object NexusApi {
     fun isProfileReady(context: Context): Boolean =
         context.getSharedPreferences("nexus_session", Context.MODE_PRIVATE).getBoolean("profile_complete", false)
 
+    private fun userIdFrom(obj: JsonObject): String? =
+        obj["user"]?.jsonObject?.get("id")?.jsonPrimitive?.content
+            ?: obj["id"]?.jsonPrimitive?.content
+
     private fun url(path: String) = BuildConfig.SUPABASE_URL.trimEnd('/') + path
     private fun HttpRequestBuilder.headers(auth: Boolean = true) {
         header("apikey", BuildConfig.SUPABASE_ANON_KEY)
@@ -94,8 +98,8 @@ object NexusApi {
         if (!response.status.isSuccess()) error(parseError(body))
         val obj = json.parseToJsonElement(body).jsonObject
         val token = obj["access_token"]?.jsonPrimitive?.content
-        val id = obj["user"]?.jsonObject?.get("id")?.jsonPrimitive?.content
-            ?: error("Сервер не вернул ID пользователя.")
+        val id = userIdFrom(obj)
+            ?: error("Supabase создал ответ регистрации, но не вернул ID пользователя. Проверь Authentication → Users.")
         if (token.isNullOrBlank()) {
             error(if (register) "Аккаунт создан. Подтверди адрес электронной почты, затем войди." else "Сервер не выдал токен авторизации.")
         }
@@ -114,8 +118,8 @@ object NexusApi {
         if (!response.status.isSuccess()) error(parseError(body))
         val obj = json.parseToJsonElement(body).jsonObject
         val token = obj["access_token"]?.jsonPrimitive?.content
-        val id = obj["user"]?.jsonObject?.get("id")?.jsonPrimitive?.content
-            ?: error("Сервер не вернул ID пользователя.")
+        val id = userIdFrom(obj)
+            ?: error("Supabase создал ответ регистрации, но не вернул ID пользователя. Проверь Authentication → Users.")
         if (token.isNullOrBlank()) return false
         saveSession(context, token, id)
         return true
@@ -132,8 +136,8 @@ object NexusApi {
         val obj = json.parseToJsonElement(body).jsonObject
         val token = obj["access_token"]?.jsonPrimitive?.content
             ?: error("Почта подтверждена, но сервер не выдал сессию. Попробуй войти.")
-        val id = obj["user"]?.jsonObject?.get("id")?.jsonPrimitive?.content
-            ?: error("Сервер не вернул ID пользователя.")
+        val id = userIdFrom(obj)
+            ?: error("Supabase не вернул ID пользователя после подтверждения почты.")
         saveSession(context, token, id)
     }
 
@@ -173,7 +177,7 @@ object NexusApi {
         }
         if (!update.status.isSuccess()) error(parseError(update.bodyAsText()))
         val user = json.parseToJsonElement(update.bodyAsText()).jsonObject
-        val id = user["id"]?.jsonPrimitive?.content ?: error("Сервер не вернул ID пользователя.")
+        val id = userIdFrom(user) ?: error("Supabase не вернул ID пользователя после смены пароля.")
         saveSession(context, token, id)
     }
 
