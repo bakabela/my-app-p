@@ -76,7 +76,7 @@ object NexusApi {
         header(HttpHeaders.Authorization, "Bearer " + (if (auth) accessToken ?: BuildConfig.SUPABASE_ANON_KEY else BuildConfig.SUPABASE_ANON_KEY))
     }
 
-    suspend fun auth(email: String, password: String, register: Boolean): String {
+    suspend fun auth(context: Context, email: String, password: String, register: Boolean): String {
         check(configured) { "Сначала нужно подключить Supabase в настройках сборки." }
         val endpoint = if (register) "/auth/v1/signup" else "/auth/v1/token?grant_type=password"
         val response = client.post(url(endpoint)) {
@@ -93,8 +93,10 @@ object NexusApi {
         val token = obj["access_token"]?.jsonPrimitive?.content
         val id = obj["user"]?.jsonObject?.get("id")?.jsonPrimitive?.content
             ?: error("Сервер не вернул ID пользователя.")
-        if (token != null) accessToken = token
-        userId = id
+        if (token.isNullOrBlank()) {
+            error(if (register) "Аккаунт создан. Подтверди адрес электронной почты, затем войди." else "Сервер не выдал токен авторизации.")
+        }
+        saveSession(context, token, id)
         return id
     }
 

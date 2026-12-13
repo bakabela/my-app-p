@@ -1,6 +1,9 @@
 name: Build NEXUS APK
 
 on:
+  push:
+    branches:
+      - nexus/fix-auth-and-core
   workflow_dispatch:
 
 jobs:
