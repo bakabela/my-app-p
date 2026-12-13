@@ -215,7 +215,12 @@ object NexusApi {
     suspend fun messages(chatId: String): List<NexusMessage> {
         val response = client.get(url("/rest/v1/messages?select=id,chat_id,sender_id,content,created_at,attachment_url,attachment_type&chat_id=eq.$chatId&order=created_at.asc&limit=200")) { headers() }
         if (!response.status.isSuccess()) error(parseError(response.bodyAsText()))
-        return json.decodeFromString(response.bodyAsText())
+        val parsed: List<NexusMessage> = json.decodeFromString(response.bodyAsText())
+        return parsed.map { message ->
+            val path = message.attachment_url
+            if (path.isNullOrBlank() || path.startsWith("http")) message
+            else message.copy(attachment_url = signedMediaUrl(path))
+        }
     }
 
     suspend fun sendMessage(chatId: String, text: String) {
@@ -234,26 +239,78 @@ object NexusApi {
     }
 
     suspend fun createDirectChat(otherUserId: String): String {
-        val me = userId ?: error("Сначала войдите.")
-        val chatId = UUID.randomUUID().toString()
-        val create = client.post(url("/rest/v1/chats")) {
-            headers(); header("Prefer", "return=minimal")
+        val response = client.post(url("/rest/v1/rpc/create_direct_chat")) {
+            headers()
             contentType(ContentType.Application.Json)
-            setBody(buildJsonArray { add(buildJsonObject {
-                put("id", chatId); put("type", "direct"); put("created_by", me)
-            }) })
+            setBody(buildJsonObject { put("p_other_user_id", otherUserId) })
         }
-        if (!create.status.isSuccess()) error(parseError(create.bodyAsText()))
-        val members = client.post(url("/rest/v1/chat_members")) {
-            headers(); header("Prefer", "return=minimal")
+        val body = response.bodyAsText()
+        if (!response.status.isSuccess()) error(parseError(body))
+        return json.parseToJsonElement(body).jsonPrimitive.content
+    }
+
+    suspend fun createGroupChat(title: String, memberIds: List<String>): String {
+        val response = client.post(url("/rest/v1/rpc/create_group_chat")) {
+            headers()
             contentType(ContentType.Application.Json)
-            setBody(buildJsonArray {
-                add(buildJsonObject { put("chat_id", chatId); put("user_id", me); put("role", "member") })
-                add(buildJsonObject { put("chat_id", chatId); put("user_id", otherUserId); put("role", "member") })
+            setBody(buildJsonObject {
+                put("p_title", title.trim())
+                put("p_member_ids", buildJsonArray { memberIds.forEach { add(it) } })
             })
         }
-        if (!members.status.isSuccess()) error(parseError(members.bodyAsText()))
-        return chatId
+        val body = response.bodyAsText()
+        if (!response.status.isSuccess()) error(parseError(body))
+        return json.parseToJsonElement(body).jsonPrimitive.content
+    }
+
+    suspend fun sendAttachment(chatId: String, bytes: ByteArray, mimeType: String): String {
+        val sender = userId ?: error("Сначала войдите.")
+        val extension = when (mimeType) {
+            "image/jpeg" -> "jpg"
+            "image/png" -> "png"
+            "image/webp" -> "webp"
+            "video/mp4" -> "mp4"
+            "video/quicktime" -> "mov"
+            else -> "bin"
+        }
+        val name = "$chatId/$sender/${UUID.randomUUID()}.$extension"
+        val upload = client.post(url("/storage/v1/object/nexus-media/$name")) {
+            header("apikey", BuildConfig.SUPABASE_ANON_KEY)
+            header(HttpHeaders.Authorization, "Bearer " + (accessToken ?: error("Сессия истекла.")))
+            header("Content-Type", mimeType)
+            header("x-upsert", "false")
+            setBody(bytes)
+        }
+        if (!upload.status.isSuccess()) error(parseError(upload.bodyAsText()))
+        val response = client.post(url("/rest/v1/messages")) {
+            headers()
+            header("Prefer", "return=minimal")
+            contentType(ContentType.Application.Json)
+            setBody(buildJsonArray { add(buildJsonObject {
+                put("id", UUID.randomUUID().toString())
+                put("chat_id", chatId)
+                put("sender_id", sender)
+                put("content", "")
+                put("attachment_url", name)
+                put("attachment_type", if (mimeType.startsWith("video/")) "video" else "image")
+            }) })
+        }
+        if (!response.status.isSuccess()) error(parseError(response.bodyAsText()))
+        return name
+    }
+
+    private suspend fun signedMediaUrl(path: String): String {
+        val response = client.post(url("/storage/v1/object/sign/nexus-media/$path")) {
+            header("apikey", BuildConfig.SUPABASE_ANON_KEY)
+            header(HttpHeaders.Authorization, "Bearer " + (accessToken ?: error("Сессия истекла.")))
+            contentType(ContentType.Application.Json)
+            setBody(buildJsonObject { put("expiresIn", 3600) })
+        }
+        val body = response.bodyAsText()
+        if (!response.status.isSuccess()) error(parseError(body))
+        val signed = json.parseToJsonElement(body).jsonObject["signedURL"]?.jsonPrimitive?.content
+            ?: error("Не удалось получить ссылку на файл.")
+        return BuildConfig.SUPABASE_URL.trimEnd('/') + "/storage/v1" + signed
     }
 
     private fun parseError(body: String): String = try {
