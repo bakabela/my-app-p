@@ -265,7 +265,13 @@ object NexusApi {
 
     suspend fun sendAttachment(chatId: String, bytes: ByteArray, mimeType: String): String {
         val sender = userId ?: error("Сначала войдите.")
+        require(mimeType.startsWith("image/") || mimeType.startsWith("video/") || mimeType.startsWith("audio/")) {
+            "Этот тип файла нельзя отправить."
+        }
         val extension = when (mimeType) {
+            "audio/mp4" -> "m4a"
+            "audio/aac" -> "aac"
+            "audio/3gpp" -> "3gp"
             "image/jpeg" -> "jpg"
             "image/png" -> "png"
             "image/webp" -> "webp"
@@ -292,7 +298,7 @@ object NexusApi {
                 put("sender_id", sender)
                 put("content", "")
                 put("attachment_url", name)
-                put("attachment_type", if (mimeType.startsWith("video/")) "video" else "image")
+                put("attachment_type", when { mimeType.startsWith("video/") -> "video"; mimeType.startsWith("audio/") -> "audio"; else -> "image" })
             }) })
         }
         if (!response.status.isSuccess()) error(parseError(response.bodyAsText()))
