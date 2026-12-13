@@ -1,0 +1,289 @@
+package com.nexus.messenger
+
+import android.os.Bundle
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.launch
+
+private val Bg = Color(0xFF0B1020)
+private val Panel = Color(0xFF151D31)
+private val Accent = Color(0xFF7894FF)
+private val Muted = Color(0xFF9AA7C2)
+private val Ink = Color(0xFFF4F6FF)
+
+class MainActivity : ComponentActivity() {
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        NexusApi.restore(this)
+        setContent { NexusRoot(this) }
+    }
+}
+
+@Composable
+private fun NexusRoot(activity: ComponentActivity) {
+    var signedIn by remember { mutableStateOf(NexusApi.currentUserId() != null) }
+    var profileReady by remember { mutableStateOf(false) }
+    var selectedTab by remember { mutableStateOf(0) }
+    var openedChat by remember { mutableStateOf<String?>(null) }
+    MaterialTheme(colorScheme = darkColorScheme(primary = Accent, background = Bg, surface = Panel)) {
+        Surface(Modifier.fillMaxSize(), color = Bg) {
+            when {
+                !signedIn -> AuthScreen(onSignedIn = { signedIn = true })
+                !profileReady -> ProfileScreen(onSaved = { profileReady = true })
+                openedChat != null -> ChatScreen(openedChat!!, onBack = { openedChat = null })
+                else -> HomeScreen(
+                    selectedTab,
+                    onTab = { selectedTab = it },
+                    onOpenChat = { openedChat = it },
+                    onSignOut = { NexusApi.signOut(activity); signedIn = false; profileReady = false }
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun AuthScreen(onSignedIn: () -> Unit) {
+    val scope = rememberCoroutineScope()
+    var email by remember { mutableStateOf("") }
+    var password by remember { mutableStateOf("") }
+    var register by remember { mutableStateOf(true) }
+    var busy by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf<String?>(null) }
+    Column(Modifier.fillMaxSize().padding(24.dp), verticalArrangement = Arrangement.Center) {
+        Text("NEXUS", color = Ink, fontSize = 36.sp, fontWeight = FontWeight.ExtraBold)
+        Text("Твои люди. Твои разговоры.", color = Muted)
+        Spacer(Modifier.height(32.dp))
+        Text(if (register) "Создать аккаунт" else "Войти", color = Ink, fontSize = 25.sp, fontWeight = FontWeight.Bold)
+        Spacer(Modifier.height(16.dp))
+        OutlinedTextField(email, { email = it }, Modifier.fillMaxWidth(), label = { Text("Электронная почта") }, singleLine = true)
+        Spacer(Modifier.height(10.dp))
+        OutlinedTextField(password, { password = it }, Modifier.fillMaxWidth(), label = { Text("Пароль") }, visualTransformation = PasswordVisualTransformation(), singleLine = true)
+        error?.let { Text(it, color = MaterialTheme.colorScheme.error, fontSize = 13.sp) }
+        Spacer(Modifier.height(16.dp))
+        Button(
+            enabled = !busy && email.contains("@") && password.length >= 6,
+            onClick = {
+                scope.launch {
+                    busy = true; error = null
+                    try {
+                        NexusApi.auth(email, password, register)
+                        onSignedIn()
+                    } catch (e: Exception) { error = e.message ?: "Не удалось выполнить вход." }
+                    finally { busy = false }
+                }
+            }, modifier = Modifier.fillMaxWidth().height(52.dp)
+        ) { Text(if (busy) "Подождите…" else if (register) "Зарегистрироваться" else "Войти") }
+        TextButton(onClick = { register = !register }) {
+            Text(if (register) "Уже есть аккаунт? Войти" else "Создать новый аккаунт")
+        }
+        Text("Регистрация и вход выполняются через подключённый Supabase Auth.", color = Muted, fontSize = 12.sp)
+    }
+}
+
+@Composable
+private fun ProfileScreen(onSaved: () -> Unit) {
+    val scope = rememberCoroutineScope()
+    var username by remember { mutableStateOf("") }
+    var display by remember { mutableStateOf("") }
+    var busy by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf<String?>(null) }
+    Column(Modifier.fillMaxSize().padding(24.dp), verticalArrangement = Arrangement.Center) {
+        Text("Настрой профиль", color = Ink, fontSize = 27.sp, fontWeight = FontWeight.Bold)
+        Spacer(Modifier.height(18.dp))
+        OutlinedTextField(display, { display = it }, Modifier.fillMaxWidth(), label = { Text("Имя") })
+        Spacer(Modifier.height(10.dp))
+        OutlinedTextField(username, { username = it.lowercase() }, Modifier.fillMaxWidth(), label = { Text("Уникальный ник") }, prefix = { Text("@") })
+        Text("3–24 символа: a–z, 0–9 и _", color = Muted, fontSize = 12.sp)
+        error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+        Spacer(Modifier.height(16.dp))
+        Button(enabled = !busy && display.isNotBlank() && username.length >= 3, onClick = {
+            scope.launch {
+                busy = true; error = null
+                try { NexusApi.saveProfile(username, display); onSaved() }
+                catch (e: Exception) { error = e.message ?: "Не удалось сохранить профиль." }
+                finally { busy = false }
+            }
+        }, modifier = Modifier.fillMaxWidth()) { Text(if (busy) "Сохранение…" else "Сохранить профиль") }
+    }
+}
+
+@Composable
+private fun HomeScreen(tab: Int, onTab: (Int) -> Unit, onOpenChat: (String) -> Unit, onSignOut: () -> Unit) {
+    Column(Modifier.fillMaxSize()) {
+        Row(Modifier.fillMaxWidth().padding(20.dp), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text("NEXUS", color = Ink, fontSize = 27.sp, fontWeight = FontWeight.ExtraBold)
+                Text(listOf("Чаты", "Поиск", "Профиль", "Настройки")[tab], color = Muted, fontSize = 12.sp)
+            }
+            Icon(Icons.Default.Bolt, null, tint = Accent)
+        }
+        Box(Modifier.weight(1f)) {
+            when (tab) {
+                0 -> ChatsScreen(onOpenChat)
+                1 -> SearchScreen(onOpenChat)
+                2 -> ProfileInfoScreen()
+                else -> SettingsScreen(onSignOut)
+            }
+        }
+        NavigationBar(containerColor = Panel) {
+            listOf(Icons.Default.Chat, Icons.Default.Search, Icons.Default.Person, Icons.Default.Settings).forEachIndexed { i, icon ->
+                NavigationBarItem(selected = tab == i, onClick = { onTab(i) }, icon = { Icon(icon, null) },
+                    label = { Text(listOf("Чаты", "Поиск", "Профиль", "Настройки")[i]) })
+            }
+        }
+    }
+}
+
+@Composable
+private fun ChatsScreen(onOpen: (String) -> Unit) {
+    val scope = rememberCoroutineScope()
+    var chats by remember { mutableStateOf<List<NexusChat>>(emptyList()) }
+    var error by remember { mutableStateOf<String?>(null) }
+    var loading by remember { mutableStateOf(true) }
+    LaunchedEffect(Unit) {
+        try { chats = NexusApi.myChats() } catch (e: Exception) { error = e.message }
+        loading = false
+    }
+    Column(Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
+        if (loading) LinearProgressIndicator(Modifier.fillMaxWidth())
+        error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+        if (!loading && chats.isEmpty() && error == null) {
+            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Icon(Icons.Default.ChatBubbleOutline, null, tint = Accent, modifier = Modifier.size(48.dp))
+                    Spacer(Modifier.height(12.dp))
+                    Text("Пока нет чатов", color = Ink, fontSize = 20.sp, fontWeight = FontWeight.Bold)
+                    Text("Найди пользователя во вкладке «Поиск».", color = Muted)
+                }
+            }
+        } else LazyColumn {
+            items(chats) { chat ->
+                Row(Modifier.fillMaxWidth().clickable { onOpen(chat.id) }.padding(vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Box(Modifier.size(48.dp).background(Color(0xFF29375F), CircleShape), contentAlignment = Alignment.Center) {
+                        Icon(Icons.Default.Groups, null, tint = Ink)
+                    }
+                    Spacer(Modifier.width(12.dp))
+                    Text(chat.title ?: "Личный чат", color = Ink, fontWeight = FontWeight.SemiBold)
+                }
+                HorizontalDivider(color = Panel)
+            }
+        }
+    }
+}
+
+@Composable
+private fun SearchScreen(onOpenChat: (String) -> Unit) {
+    val scope = rememberCoroutineScope()
+    var query by remember { mutableStateOf("") }
+    var results by remember { mutableStateOf<List<NexusProfile>>(emptyList()) }
+    var error by remember { mutableStateOf<String?>(null) }
+    var busy by remember { mutableStateOf(false) }
+    Column(Modifier.fillMaxSize().padding(16.dp)) {
+        OutlinedTextField(query, { query = it }, Modifier.fillMaxWidth(), label = { Text("Найти по нику") }, prefix = { Text("@") }, singleLine = true)
+        Button(enabled = query.length >= 3 && !busy, onClick = {
+            scope.launch {
+                busy = true; error = null
+                try { results = NexusApi.searchUsers(query) } catch (e: Exception) { error = e.message }
+                busy = false
+            }
+        }) { Text(if (busy) "Поиск…" else "Найти") }
+        error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+        LazyColumn {
+            items(results) { user ->
+                Row(Modifier.fillMaxWidth().padding(vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text(user.display_name, color = Ink, fontWeight = FontWeight.SemiBold)
+                        Text("@${user.username}", color = Muted, fontSize = 12.sp)
+                    }
+                    TextButton(onClick = {
+                        scope.launch {
+                            try { onOpenChat(NexusApi.createDirectChat(user.id)) }
+                            catch (e: Exception) { error = e.message }
+                        }
+                    }) { Text("Написать") }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ChatScreen(chatId: String, onBack: () -> Unit) {
+    val scope = rememberCoroutineScope()
+    var messages by remember { mutableStateOf<List<NexusMessage>>(emptyList()) }
+    var text by remember { mutableStateOf("") }
+    var error by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(chatId) {
+        while (true) {
+            try { messages = NexusApi.messages(chatId); error = null }
+            catch (e: Exception) { error = e.message }
+            kotlinx.coroutines.delay(4000)
+        }
+    }
+    Column(Modifier.fillMaxSize()) {
+        Row(Modifier.fillMaxWidth().background(Panel).padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
+            IconButton(onClick = onBack) { Icon(Icons.Default.ArrowBack, null, tint = Ink) }
+            Text("Переписка", color = Ink, fontWeight = FontWeight.Bold)
+        }
+        error?.let { Text(it, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(8.dp)) }
+        LazyColumn(Modifier.weight(1f).fillMaxWidth().padding(12.dp)) {
+            items(messages) { message ->
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = if (message.sender_id == NexusApi.currentUserId()) Arrangement.End else Arrangement.Start) {
+                    Surface(color = if (message.sender_id == NexusApi.currentUserId()) Color(0xFF293B70) else Panel, shape = RoundedCornerShape(16.dp)) {
+                        Text(message.content, Modifier.padding(12.dp), color = Ink)
+                    }
+                }
+                Spacer(Modifier.height(7.dp))
+            }
+        }
+        Row(Modifier.fillMaxWidth().padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
+            OutlinedTextField(text, { text = it }, Modifier.weight(1f), placeholder = { Text("Сообщение") }, maxLines = 4)
+            IconButton(onClick = {
+                val outgoing = text.trim()
+                if (outgoing.isNotEmpty()) scope.launch {
+                    try { NexusApi.sendMessage(chatId, outgoing); text = ""; messages = NexusApi.messages(chatId) }
+                    catch (e: Exception) { error = e.message }
+                }
+            }) { Icon(Icons.Default.Send, null, tint = Accent) }
+        }
+    }
+}
+
+@Composable
+private fun ProfileInfoScreen() {
+    Column(Modifier.fillMaxSize().padding(22.dp)) {
+        Text("Профиль", color = Ink, fontSize = 25.sp, fontWeight = FontWeight.Bold)
+        Spacer(Modifier.height(12.dp))
+        Text("Профиль аккаунта хранится в таблице profiles Supabase.", color = Muted)
+    }
+}
+
+@Composable
+private fun SettingsScreen(onSignOut: () -> Unit) {
+    Column(Modifier.fillMaxSize().padding(22.dp)) {
+        Text("Настройки", color = Ink, fontSize = 25.sp, fontWeight = FontWeight.Bold)
+        Spacer(Modifier.height(20.dp))
+        Text("Уведомления и звонки подключаются на следующих сервисных этапах.", color = Muted)
+        Spacer(Modifier.height(24.dp))
+        OutlinedButton(onClick = onSignOut) { Text("Выйти из аккаунта") }
+    }
+}
