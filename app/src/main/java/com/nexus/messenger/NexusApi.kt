@@ -70,6 +70,9 @@ object NexusApi {
 
     fun currentUserId(): String? = userId
 
+    fun isProfileReady(context: Context): Boolean =
+        context.getSharedPreferences("nexus_session", Context.MODE_PRIVATE).getBoolean("profile_complete", false)
+
     private fun url(path: String) = BuildConfig.SUPABASE_URL.trimEnd('/') + path
     private fun HttpRequestBuilder.headers(auth: Boolean = true) {
         header("apikey", BuildConfig.SUPABASE_ANON_KEY)
@@ -174,7 +177,7 @@ object NexusApi {
         saveSession(context, token, id)
     }
 
-    suspend fun saveProfile(username: String, displayName: String) {
+    suspend fun saveProfile(context: Context, username: String, displayName: String) {
         val id = userId ?: error("Сначала войдите в аккаунт.")
         require(username.matches(Regex("[a-zA-Z0-9_]{3,24}"))) {
             "Ник: 3–24 символа, латинские буквы, цифры или _."
@@ -188,6 +191,8 @@ object NexusApi {
             contentType(ContentType.Application.Json); setBody(payload)
         }
         if (!response.status.isSuccess()) error(parseError(response.bodyAsText()))
+        context.getSharedPreferences("nexus_session", Context.MODE_PRIVATE)
+            .edit().putBoolean("profile_complete", true).apply()
     }
 
     suspend fun searchUsers(query: String): List<NexusProfile> {
