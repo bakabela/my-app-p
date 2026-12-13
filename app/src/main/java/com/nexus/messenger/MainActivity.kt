@@ -2,6 +2,10 @@ package com.nexus.messenger
 
 import android.os.Bundle
 import android.content.Intent
+import android.media.MediaRecorder
+import android.content.pm.PackageManager
+import androidx.core.content.ContextCompat
+import java.io.File
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.ui.platform.LocalContext
@@ -285,6 +289,43 @@ private fun ChatScreen(chatId: String, onBack: () -> Unit) {
     var text by remember { mutableStateOf("") }
     var error by remember { mutableStateOf<String?>(null) }
     var mediaError by remember { mutableStateOf<String?>(null) }
+    var recording by remember { mutableStateOf(false) }
+    var recorder by remember { mutableStateOf<MediaRecorder?>(null) }
+    var recordingFile by remember { mutableStateOf<File?>(null) }
+    val startRecording = {
+        runCatching {
+            val file = File(context.cacheDir, "nexus_voice_${System.currentTimeMillis()}.m4a")
+            val mediaRecorder = MediaRecorder()
+            mediaRecorder.setAudioSource(MediaRecorder.AudioSource.MIC)
+            mediaRecorder.setOutputFormat(MediaRecorder.OutputFormat.MPEG_4)
+            mediaRecorder.setAudioEncoder(MediaRecorder.AudioEncoder.AAC)
+            mediaRecorder.setOutputFile(file.absolutePath)
+            mediaRecorder.prepare()
+            mediaRecorder.start()
+            recordingFile = file
+            recorder = mediaRecorder
+            recording = true
+            mediaError = null
+        }.onFailure { mediaError = it.message ?: "Не удалось начать запись." }
+    }
+    val stopRecording = {
+        val file = recordingFile
+        runCatching { recorder?.stop() }
+        runCatching { recorder?.release() }
+        recorder = null
+        recording = false
+        if (file != null && file.exists()) scope.launch {
+            try {
+                NexusApi.sendAttachment(chatId, file.readBytes(), "audio/mp4")
+                messages = NexusApi.messages(chatId)
+                mediaError = null
+            } catch (e: Exception) { mediaError = e.message ?: "Не удалось отправить голосовое сообщение." }
+            finally { file.delete(); recordingFile = null }
+        }
+    }
+    val audioPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (granted) startRecording() else mediaError = "Для записи нужно разрешить доступ к микрофону."
+    }
     val mediaPicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
         if (uri != null) scope.launch {
             try {
@@ -334,9 +375,15 @@ private fun ChatScreen(chatId: String, onBack: () -> Unit) {
                 Spacer(Modifier.height(7.dp))
             }
         }
+        if (recording) Text("Идёт запись голосового сообщения… Нажми Stop для отправки.", color = Color(0xFFFF9AA2), modifier = Modifier.padding(horizontal = 12.dp), fontSize = 12.sp)
         mediaError?.let { Text(it, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(horizontal = 12.dp), fontSize = 12.sp) }
         Row(Modifier.fillMaxWidth().padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
             IconButton(onClick = { mediaPicker.launch("*/*") }) { Icon(Icons.Default.AttachFile, null, tint = Accent) }
+            IconButton(onClick = {
+                if (recording) stopRecording()
+                else if (ContextCompat.checkSelfPermission(context, android.Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) startRecording()
+                else audioPermission.launch(android.Manifest.permission.RECORD_AUDIO)
+            }) { Icon(if (recording) Icons.Default.Stop else Icons.Default.Mic, null, tint = if (recording) Color(0xFFFF6B75) else Accent) }
             OutlinedTextField(text, { text = it }, Modifier.weight(1f), placeholder = { Text("Сообщение") }, maxLines = 4)
             IconButton(onClick = {
                 val outgoing = text.trim()
