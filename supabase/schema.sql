@@ -89,3 +89,93 @@ for insert to authenticated with check (
 
 -- Create a private Storage bucket named "nexus-media" in the Supabase dashboard.
 -- Add authenticated-only storage policies before enabling uploads.
+
+
+-- Safe RPC helpers for chat creation. These functions run with a restricted search_path.
+create or replace function public.create_direct_chat(p_other_user_id uuid)
+returns uuid
+language plpgsql
+security definer
+set search_path = public, auth
+as $$
+declare
+  v_chat_id uuid;
+begin
+  if auth.uid() is null then raise exception 'Authentication required'; end if;
+  if p_other_user_id = auth.uid() then raise exception 'Cannot create a chat with yourself'; end if;
+  if not exists (select 1 from public.profiles where id = p_other_user_id) then
+    raise exception 'User not found';
+  end if;
+  insert into public.chats(type, created_by) values ('direct', auth.uid()) returning id into v_chat_id;
+  insert into public.chat_members(chat_id, user_id, role)
+  values (v_chat_id, auth.uid(), 'member'), (v_chat_id, p_other_user_id, 'member');
+  return v_chat_id;
+end;
+$$;
+
+create or replace function public.create_group_chat(p_title text, p_member_ids uuid[])
+returns uuid
+language plpgsql
+security definer
+set search_path = public, auth
+as $$
+declare
+  v_chat_id uuid;
+  v_member uuid;
+begin
+  if auth.uid() is null then raise exception 'Authentication required'; end if;
+  if length(trim(coalesce(p_title, ''))) = 0 then raise exception 'Group title is required'; end if;
+  insert into public.chats(type, title, created_by)
+  values ('group', trim(p_title), auth.uid()) returning id into v_chat_id;
+  insert into public.chat_members(chat_id, user_id, role)
+  values (v_chat_id, auth.uid(), 'owner');
+  foreach v_member in array coalesce(p_member_ids, '{}'::uuid[]) loop
+    if v_member <> auth.uid() then
+      insert into public.chat_members(chat_id, user_id, role)
+      values (v_chat_id, v_member, 'member') on conflict do nothing;
+    end if;
+  end loop;
+  return v_chat_id;
+end;
+$$;
+
+revoke all on function public.create_direct_chat(uuid) from public;
+revoke all on function public.create_group_chat(text, uuid[]) from public;
+grant execute on function public.create_direct_chat(uuid) to authenticated;
+grant execute on function public.create_group_chat(text, uuid[]) to authenticated;
+
+-- Private media storage. Access is limited to authenticated chat members.
+insert into storage.buckets (id, name, public)
+values ('nexus-media', 'nexus-media', false)
+on conflict (id) do update set public = false;
+
+create or replace function public.nexus_is_chat_member(p_chat_id uuid)
+returns boolean
+language sql
+stable
+security definer
+set search_path = public, auth
+as $$
+  select exists (
+    select 1 from public.chat_members
+    where chat_id = p_chat_id and user_id = auth.uid()
+  );
+$$;
+
+revoke all on function public.nexus_is_chat_member(uuid) from public;
+grant execute on function public.nexus_is_chat_member(uuid) to authenticated;
+
+drop policy if exists "NEXUS media members read" on storage.objects;
+create policy "NEXUS media members read" on storage.objects
+for select to authenticated using (
+  bucket_id = 'nexus-media'
+  and public.nexus_is_chat_member(((storage.foldername(name))[1])::uuid)
+);
+
+drop policy if exists "NEXUS media chat members upload" on storage.objects;
+create policy "NEXUS media chat members upload" on storage.objects
+for insert to authenticated with check (
+  bucket_id = 'nexus-media'
+  and public.nexus_is_chat_member(((storage.foldername(name))[1])::uuid)
+  and (storage.foldername(name))[2] = auth.uid()::text
+);
