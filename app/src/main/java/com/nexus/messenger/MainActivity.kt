@@ -66,34 +66,81 @@ private fun AuthScreen(activity: ComponentActivity, onSignedIn: () -> Unit) {
     var email by remember { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
     var register by remember { mutableStateOf(true) }
+    var verifyMode by remember { mutableStateOf(false) }
+    var recoveryMode by remember { mutableStateOf(false) }
+    var code by remember { mutableStateOf("") }
+    var newPassword by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
+    var notice by remember { mutableStateOf<String?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
     Column(Modifier.fillMaxSize().padding(24.dp), verticalArrangement = Arrangement.Center) {
         Text("NEXUS", color = Ink, fontSize = 36.sp, fontWeight = FontWeight.ExtraBold)
         Text("Твои люди. Твои разговоры.", color = Muted)
         Spacer(Modifier.height(32.dp))
-        Text(if (register) "Создать аккаунт" else "Войти", color = Ink, fontSize = 25.sp, fontWeight = FontWeight.Bold)
+        Text(when { verifyMode -> "Подтверждение почты"; recoveryMode -> "Восстановление пароля"; register -> "Создать аккаунт"; else -> "Войти" }, color = Ink, fontSize = 25.sp, fontWeight = FontWeight.Bold)
         Spacer(Modifier.height(16.dp))
-        OutlinedTextField(email, { email = it }, Modifier.fillMaxWidth(), label = { Text("Электронная почта") }, singleLine = true)
-        Spacer(Modifier.height(10.dp))
-        OutlinedTextField(password, { password = it }, Modifier.fillMaxWidth(), label = { Text("Пароль") }, visualTransformation = PasswordVisualTransformation(), singleLine = true)
+        if (!verifyMode) {
+            OutlinedTextField(email, { email = it }, Modifier.fillMaxWidth(), label = { Text("Электронная почта") }, singleLine = true)
+            Spacer(Modifier.height(10.dp))
+        }
+        if (verifyMode) {
+            Text("Введи код из письма, отправленного на $email", color = Muted, fontSize = 13.sp)
+            Spacer(Modifier.height(10.dp))
+            OutlinedTextField(code, { code = it.filter(Char::isDigit).take(8) }, Modifier.fillMaxWidth(), label = { Text("Код подтверждения") }, singleLine = true)
+        } else if (recoveryMode) {
+            OutlinedTextField(code, { code = it.filter(Char::isDigit).take(8) }, Modifier.fillMaxWidth(), label = { Text("Код из письма") }, singleLine = true)
+            Spacer(Modifier.height(10.dp))
+            OutlinedTextField(newPassword, { newPassword = it }, Modifier.fillMaxWidth(), label = { Text("Новый пароль") }, visualTransformation = PasswordVisualTransformation(), singleLine = true)
+        } else {
+            OutlinedTextField(password, { password = it }, Modifier.fillMaxWidth(), label = { Text("Пароль") }, visualTransformation = PasswordVisualTransformation(), singleLine = true)
+        }
+        notice?.let { Text(it, color = Accent, fontSize = 13.sp) }
         error?.let { Text(it, color = MaterialTheme.colorScheme.error, fontSize = 13.sp) }
         Spacer(Modifier.height(16.dp))
         Button(
-            enabled = !busy && email.contains("@") && password.length >= 6,
+            enabled = !busy && email.contains("@") && when { verifyMode -> code.length >= 6; recoveryMode -> code.length >= 6 && newPassword.length >= 6; else -> password.length >= 6 },
             onClick = {
                 scope.launch {
-                    busy = true; error = null
+                    busy = true; error = null; notice = null
                     try {
-                        NexusApi.auth(activity, email, password, register)
-                        onSignedIn()
-                    } catch (e: Exception) { error = e.message ?: "Не удалось выполнить вход." }
+                        when {
+                            verifyMode -> { NexusApi.verifyEmail(activity, email, code); onSignedIn() }
+                            recoveryMode -> { NexusApi.verifyRecoveryCode(activity, email, code, newPassword); onSignedIn() }
+                            register -> {
+                                val immediate = NexusApi.signUp(activity, email, password)
+                                if (immediate) onSignedIn() else {
+                                    verifyMode = true
+                                    notice = "Код подтверждения отправлен на почту."
+                                }
+                            }
+                            else -> { NexusApi.auth(activity, email, password, false); onSignedIn() }
+                        }
+                    } catch (e: Exception) { error = e.message ?: "Не удалось выполнить операцию." }
                     finally { busy = false }
                 }
             }, modifier = Modifier.fillMaxWidth().height(52.dp)
-        ) { Text(if (busy) "Подождите…" else if (register) "Зарегистрироваться" else "Войти") }
-        TextButton(onClick = { register = !register }) {
-            Text(if (register) "Уже есть аккаунт? Войти" else "Создать новый аккаунт")
+        ) { Text(if (busy) "Подождите…" else when { verifyMode -> "Подтвердить"; recoveryMode -> "Сменить пароль"; register -> "Зарегистрироваться"; else -> "Войти" }) }
+        if (verifyMode) {
+            TextButton(enabled = !busy, onClick = {
+                scope.launch { busy = true; error = null
+                    try { NexusApi.resendSignupCode(email); notice = "Новый код отправлен." }
+                    catch (e: Exception) { error = e.message }
+                    finally { busy = false }
+                }
+            }) { Text("Отправить код повторно") }
+        } else if (recoveryMode) {
+            TextButton(onClick = { recoveryMode = false; code = ""; error = null }) { Text("Назад ко входу") }
+        } else {
+            if (!register) TextButton(onClick = {
+                scope.launch { busy = true; error = null
+                    try { NexusApi.sendPasswordRecovery(email); recoveryMode = true; notice = "Код восстановления отправлен на почту." }
+                    catch (e: Exception) { error = e.message }
+                    finally { busy = false }
+                }
+            }, enabled = !busy && email.contains("@")) { Text("Забыли пароль?") }
+            TextButton(onClick = { register = !register; error = null; notice = null }) {
+                Text(if (register) "Уже есть аккаунт? Войти" else "Создать новый аккаунт")
+            }
         }
         Text("Регистрация и вход выполняются через подключённый Supabase Auth.", color = Muted, fontSize = 12.sp)
     }
