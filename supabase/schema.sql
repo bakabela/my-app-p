@@ -91,6 +91,14 @@ for insert to authenticated with check (
 -- Add authenticated-only storage policies before enabling uploads.
 
 
+-- Explicit table privileges for the Supabase authenticated role.
+-- RLS policies below still restrict each row to the signed-in user's permissions.
+grant usage on schema public to authenticated;
+grant select, insert, update on table public.profiles to authenticated;
+grant select, insert on table public.chats to authenticated;
+grant select, insert on table public.chat_members to authenticated;
+grant select, insert on table public.messages to authenticated;
+
 -- Safe RPC helpers for chat creation. These functions run with a restricted search_path.
 create or replace function public.create_direct_chat(p_other_user_id uuid)
 returns uuid
