@@ -47,137 +47,21 @@ class MainActivity : ComponentActivity() {
 
 @Composable
 private fun NexusRoot(activity: ComponentActivity) {
-    var signedIn by remember { mutableStateOf(NexusApi.currentUserId() != null) }
-    var profileReady by remember { mutableStateOf(NexusApi.isProfileReady(activity)) }
     var selectedTab by remember { mutableStateOf(0) }
     var openedChat by remember { mutableStateOf<String?>(null) }
     MaterialTheme(colorScheme = darkColorScheme(primary = Accent, background = Bg, surface = Panel)) {
         Surface(Modifier.fillMaxSize(), color = Bg) {
-            when {
-                !signedIn -> AuthScreen(activity, onSignedIn = { signedIn = true })
-                !profileReady -> ProfileScreen(activity, onSaved = { profileReady = true })
-                openedChat != null -> ChatScreen(openedChat!!, onBack = { openedChat = null })
-                else -> HomeScreen(
+            if (openedChat != null) {
+                ChatScreen(openedChat!!, onBack = { openedChat = null })
+            } else {
+                HomeScreen(
                     selectedTab,
                     onTab = { selectedTab = it },
                     onOpenChat = { openedChat = it },
-                    onSignOut = { NexusApi.signOut(activity); signedIn = false; profileReady = false }
+                    onSignOut = {}
                 )
             }
         }
-    }
-}
-
-@Composable
-private fun AuthScreen(activity: ComponentActivity, onSignedIn: () -> Unit) {
-    val scope = rememberCoroutineScope()
-    var email by remember { mutableStateOf("") }
-    var password by remember { mutableStateOf("") }
-    var register by remember { mutableStateOf(true) }
-    var verifyMode by remember { mutableStateOf(false) }
-    var recoveryMode by remember { mutableStateOf(false) }
-    var code by remember { mutableStateOf("") }
-    var newPassword by remember { mutableStateOf("") }
-    var busy by remember { mutableStateOf(false) }
-    var notice by remember { mutableStateOf<String?>(null) }
-    var error by remember { mutableStateOf<String?>(null) }
-    Column(Modifier.fillMaxSize().padding(24.dp), verticalArrangement = Arrangement.Center) {
-        Text("NEXUS", color = Ink, fontSize = 36.sp, fontWeight = FontWeight.ExtraBold)
-        Text("Твои люди. Твои разговоры.", color = Muted)
-        Spacer(Modifier.height(32.dp))
-        Text(when { verifyMode -> "Подтверждение почты"; recoveryMode -> "Восстановление пароля"; register -> "Создать аккаунт"; else -> "Войти" }, color = Ink, fontSize = 25.sp, fontWeight = FontWeight.Bold)
-        Spacer(Modifier.height(16.dp))
-        if (!verifyMode) {
-            OutlinedTextField(email, { email = it }, Modifier.fillMaxWidth(), label = { Text("Электронная почта") }, singleLine = true)
-            Spacer(Modifier.height(10.dp))
-        }
-        if (verifyMode) {
-            Text("Введи код из письма, отправленного на $email", color = Muted, fontSize = 13.sp)
-            Spacer(Modifier.height(10.dp))
-            OutlinedTextField(code, { code = it.filter(Char::isDigit).take(8) }, Modifier.fillMaxWidth(), label = { Text("Код подтверждения") }, singleLine = true)
-        } else if (recoveryMode) {
-            OutlinedTextField(code, { code = it.filter(Char::isDigit).take(8) }, Modifier.fillMaxWidth(), label = { Text("Код из письма") }, singleLine = true)
-            Spacer(Modifier.height(10.dp))
-            OutlinedTextField(newPassword, { newPassword = it }, Modifier.fillMaxWidth(), label = { Text("Новый пароль") }, visualTransformation = PasswordVisualTransformation(), singleLine = true)
-        } else {
-            OutlinedTextField(password, { password = it }, Modifier.fillMaxWidth(), label = { Text("Пароль") }, visualTransformation = PasswordVisualTransformation(), singleLine = true)
-        }
-        notice?.let { Text(it, color = Accent, fontSize = 13.sp) }
-        error?.let { Text(it, color = MaterialTheme.colorScheme.error, fontSize = 13.sp) }
-        Spacer(Modifier.height(16.dp))
-        Button(
-            enabled = !busy && email.contains("@") && when { verifyMode -> code.length >= 6; recoveryMode -> code.length >= 6 && newPassword.length >= 6; else -> password.length >= 6 },
-            onClick = {
-                scope.launch {
-                    busy = true; error = null; notice = null
-                    try {
-                        when {
-                            verifyMode -> { NexusApi.verifyEmail(activity, email, code); onSignedIn() }
-                            recoveryMode -> { NexusApi.verifyRecoveryCode(activity, email, code, newPassword); onSignedIn() }
-                            register -> {
-                                val immediate = NexusApi.signUp(activity, email, password)
-                                if (immediate) onSignedIn() else {
-                                    verifyMode = true
-                                    notice = "Код подтверждения отправлен на почту."
-                                }
-                            }
-                            else -> { NexusApi.auth(activity, email, password, false); onSignedIn() }
-                        }
-                    } catch (e: Exception) { error = e.message ?: "Не удалось выполнить операцию." }
-                    finally { busy = false }
-                }
-            }, modifier = Modifier.fillMaxWidth().height(52.dp)
-        ) { Text(if (busy) "Подождите…" else when { verifyMode -> "Подтвердить"; recoveryMode -> "Сменить пароль"; register -> "Зарегистрироваться"; else -> "Войти" }) }
-        if (verifyMode) {
-            TextButton(enabled = !busy, onClick = {
-                scope.launch { busy = true; error = null
-                    try { NexusApi.resendSignupCode(email); notice = "Новый код отправлен." }
-                    catch (e: Exception) { error = e.message }
-                    finally { busy = false }
-                }
-            }) { Text("Отправить код повторно") }
-        } else if (recoveryMode) {
-            TextButton(onClick = { recoveryMode = false; code = ""; error = null }) { Text("Назад ко входу") }
-        } else {
-            if (!register) TextButton(onClick = {
-                scope.launch { busy = true; error = null
-                    try { NexusApi.sendPasswordRecovery(email); recoveryMode = true; notice = "Код восстановления отправлен на почту." }
-                    catch (e: Exception) { error = e.message }
-                    finally { busy = false }
-                }
-            }, enabled = !busy && email.contains("@")) { Text("Забыли пароль?") }
-            TextButton(onClick = { register = !register; error = null; notice = null }) {
-                Text(if (register) "Уже есть аккаунт? Войти" else "Создать новый аккаунт")
-            }
-        }
-        Text("Регистрация и вход выполняются через подключённый Supabase Auth.", color = Muted, fontSize = 12.sp)
-    }
-}
-
-@Composable
-private fun ProfileScreen(activity: ComponentActivity, onSaved: () -> Unit) {
-    val scope = rememberCoroutineScope()
-    var username by remember { mutableStateOf("") }
-    var display by remember { mutableStateOf("") }
-    var busy by remember { mutableStateOf(false) }
-    var error by remember { mutableStateOf<String?>(null) }
-    Column(Modifier.fillMaxSize().padding(24.dp), verticalArrangement = Arrangement.Center) {
-        Text("Настрой профиль", color = Ink, fontSize = 27.sp, fontWeight = FontWeight.Bold)
-        Spacer(Modifier.height(18.dp))
-        OutlinedTextField(display, { display = it }, Modifier.fillMaxWidth(), label = { Text("Имя") })
-        Spacer(Modifier.height(10.dp))
-        OutlinedTextField(username, { username = it.lowercase() }, Modifier.fillMaxWidth(), label = { Text("Уникальный ник") }, prefix = { Text("@") })
-        Text("3–24 символа: a–z, 0–9 и _", color = Muted, fontSize = 12.sp)
-        error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
-        Spacer(Modifier.height(16.dp))
-        Button(enabled = !busy && display.isNotBlank() && username.length >= 3, onClick = {
-            scope.launch {
-                busy = true; error = null
-                try { NexusApi.saveProfile(activity, username, display); onSaved() }
-                catch (e: Exception) { error = e.message ?: "Не удалось сохранить профиль." }
-                finally { busy = false }
-            }
-        }, modifier = Modifier.fillMaxWidth()) { Text(if (busy) "Сохранение…" else "Сохранить профиль") }
     }
 }
 
