@@ -46,7 +46,7 @@ private fun NexusRoot(activity: ComponentActivity) {
     MaterialTheme(colorScheme = darkColorScheme(primary = Accent, background = Bg, surface = Panel)) {
         Surface(Modifier.fillMaxSize(), color = Bg) {
             when {
-                !signedIn -> AuthScreen(onSignedIn = { signedIn = true })
+                !signedIn -> AuthScreen(activity, onSignedIn = { signedIn = true })
                 !profileReady -> ProfileScreen(onSaved = { profileReady = true })
                 openedChat != null -> ChatScreen(openedChat!!, onBack = { openedChat = null })
                 else -> HomeScreen(
@@ -61,7 +61,7 @@ private fun NexusRoot(activity: ComponentActivity) {
 }
 
 @Composable
-private fun AuthScreen(onSignedIn: () -> Unit) {
+private fun AuthScreen(activity: ComponentActivity, onSignedIn: () -> Unit) {
     val scope = rememberCoroutineScope()
     var email by remember { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
@@ -85,7 +85,7 @@ private fun AuthScreen(onSignedIn: () -> Unit) {
                 scope.launch {
                     busy = true; error = null
                     try {
-                        NexusApi.auth(email, password, register)
+                        NexusApi.auth(activity, email, password, register)
                         onSignedIn()
                     } catch (e: Exception) { error = e.message ?: "Не удалось выполнить вход." }
                     finally { busy = false }
