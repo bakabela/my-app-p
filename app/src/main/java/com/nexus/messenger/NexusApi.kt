@@ -100,6 +100,85 @@ object NexusApi {
         return id
     }
 
+    suspend fun signUp(email: String, password: String): Boolean {
+        check(configured) { "Сначала нужно подключить Supabase в настройках сборки." }
+        val response = client.post(url("/auth/v1/signup")) {
+            headers(false)
+            contentType(ContentType.Application.Json)
+            setBody(buildJsonObject { put("email", email.trim()); put("password", password) })
+        }
+        val body = response.bodyAsText()
+        if (!response.status.isSuccess()) error(parseError(body))
+        val obj = json.parseToJsonElement(body).jsonObject
+        val token = obj["access_token"]?.jsonPrimitive?.content
+        val id = obj["user"]?.jsonObject?.get("id")?.jsonPrimitive?.content
+            ?: error("Сервер не вернул ID пользователя.")
+        if (token.isNullOrBlank()) return false
+        saveSessionFromSignup(token, id)
+        return true
+    }
+
+    private fun saveSessionFromSignup(token: String, id: String) {
+        accessToken = token
+        userId = id
+    }
+
+    suspend fun verifyEmail(context: Context, email: String, code: String, type: String = "signup") {
+        val response = client.post(url("/auth/v1/verify")) {
+            headers(false)
+            contentType(ContentType.Application.Json)
+            setBody(buildJsonObject { put("email", email.trim()); put("token", code.trim()); put("type", type) })
+        }
+        val body = response.bodyAsText()
+        if (!response.status.isSuccess()) error(parseError(body))
+        val obj = json.parseToJsonElement(body).jsonObject
+        val token = obj["access_token"]?.jsonPrimitive?.content
+            ?: error("Почта подтверждена, но сервер не выдал сессию. Попробуй войти.")
+        val id = obj["user"]?.jsonObject?.get("id")?.jsonPrimitive?.content
+            ?: error("Сервер не вернул ID пользователя.")
+        saveSession(context, token, id)
+    }
+
+    suspend fun resendSignupCode(email: String) {
+        val response = client.post(url("/auth/v1/resend")) {
+            headers(false)
+            contentType(ContentType.Application.Json)
+            setBody(buildJsonObject { put("email", email.trim()); put("type", "signup") })
+        }
+        if (!response.status.isSuccess()) error(parseError(response.bodyAsText()))
+    }
+
+    suspend fun sendPasswordRecovery(email: String) {
+        val response = client.post(url("/auth/v1/recover")) {
+            headers(false)
+            contentType(ContentType.Application.Json)
+            setBody(buildJsonObject { put("email", email.trim()) })
+        }
+        if (!response.status.isSuccess()) error(parseError(response.bodyAsText()))
+    }
+
+    suspend fun verifyRecoveryCode(context: Context, email: String, code: String, newPassword: String) {
+        val verify = client.post(url("/auth/v1/verify")) {
+            headers(false)
+            contentType(ContentType.Application.Json)
+            setBody(buildJsonObject { put("email", email.trim()); put("token", code.trim()); put("type", "recovery") })
+        }
+        val verifyBody = verify.bodyAsText()
+        if (!verify.status.isSuccess()) error(parseError(verifyBody))
+        val token = json.parseToJsonElement(verifyBody).jsonObject["access_token"]?.jsonPrimitive?.content
+            ?: error("Не удалось подтвердить код восстановления.")
+        val update = client.put(url("/auth/v1/user")) {
+            header("apikey", BuildConfig.SUPABASE_ANON_KEY)
+            header(HttpHeaders.Authorization, "Bearer $token")
+            contentType(ContentType.Application.Json)
+            setBody(buildJsonObject { put("password", newPassword) })
+        }
+        if (!update.status.isSuccess()) error(parseError(update.bodyAsText()))
+        val user = json.parseToJsonElement(update.bodyAsText()).jsonObject
+        val id = user["id"]?.jsonPrimitive?.content ?: error("Сервер не вернул ID пользователя.")
+        saveSession(context, token, id)
+    }
+
     suspend fun saveProfile(username: String, displayName: String) {
         val id = userId ?: error("Сначала войдите в аккаунт.")
         require(username.matches(Regex("[a-zA-Z0-9_]{3,24}"))) {
