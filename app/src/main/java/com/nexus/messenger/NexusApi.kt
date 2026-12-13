@@ -100,7 +100,7 @@ object NexusApi {
         return id
     }
 
-    suspend fun signUp(email: String, password: String): Boolean {
+    suspend fun signUp(context: Context, email: String, password: String): Boolean {
         check(configured) { "Сначала нужно подключить Supabase в настройках сборки." }
         val response = client.post(url("/auth/v1/signup")) {
             headers(false)
@@ -114,13 +114,8 @@ object NexusApi {
         val id = obj["user"]?.jsonObject?.get("id")?.jsonPrimitive?.content
             ?: error("Сервер не вернул ID пользователя.")
         if (token.isNullOrBlank()) return false
-        saveSessionFromSignup(token, id)
+        saveSession(context, token, id)
         return true
-    }
-
-    private fun saveSessionFromSignup(token: String, id: String) {
-        accessToken = token
-        userId = id
     }
 
     suspend fun verifyEmail(context: Context, email: String, code: String, type: String = "signup") {
