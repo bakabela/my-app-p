@@ -1,6 +1,10 @@
 package com.nexus.messenger
 
 import android.os.Bundle
+import android.content.Intent
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.ui.platform.LocalContext
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.background
@@ -276,6 +280,20 @@ private fun SearchScreen(onOpenChat: (String) -> Unit) {
 @Composable
 private fun ChatScreen(chatId: String, onBack: () -> Unit) {
     val scope = rememberCoroutineScope()
+    val context = LocalContext.current
+    var mediaError by remember { mutableStateOf<String?>(null) }
+    val mediaPicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
+        if (uri != null) scope.launch {
+            try {
+                val mime = context.contentResolver.getType(uri) ?: "application/octet-stream"
+                val bytes = context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
+                    ?: error("Не удалось прочитать выбранный файл.")
+                NexusApi.sendAttachment(chatId, bytes, mime)
+                messages = NexusApi.messages(chatId)
+                mediaError = null
+            } catch (e: Exception) { mediaError = e.message ?: "Не удалось отправить файл." }
+        }
+    }
     var messages by remember { mutableStateOf<List<NexusMessage>>(emptyList()) }
     var text by remember { mutableStateOf("") }
     var error by remember { mutableStateOf<String?>(null) }
@@ -296,13 +314,28 @@ private fun ChatScreen(chatId: String, onBack: () -> Unit) {
             items(messages) { message ->
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = if (message.sender_id == NexusApi.currentUserId()) Arrangement.End else Arrangement.Start) {
                     Surface(color = if (message.sender_id == NexusApi.currentUserId()) Color(0xFF293B70) else Panel, shape = RoundedCornerShape(16.dp)) {
-                        Text(message.content, Modifier.padding(12.dp), color = Ink)
+                        Column(Modifier.padding(12.dp)) {
+                            if (!message.content.isBlank()) Text(message.content, color = Ink)
+                            if (!message.attachment_url.isNullOrBlank()) {
+                                Text(
+                                    if (message.attachment_type == "video") "▶ Видео" else "▧ Фото",
+                                    color = Color(0xFFBFD0FF),
+                                    modifier = Modifier.clickable {
+                                        runCatching {
+                                            context.startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse(message.attachment_url)))
+                                        }
+                                    }
+                                )
+                            }
+                        }
                     }
                 }
                 Spacer(Modifier.height(7.dp))
             }
         }
+        mediaError?.let { Text(it, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(horizontal = 12.dp), fontSize = 12.sp) }
         Row(Modifier.fillMaxWidth().padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
+            IconButton(onClick = { mediaPicker.launch("*/*") }) { Icon(Icons.Default.AttachFile, null, tint = Accent) }
             OutlinedTextField(text, { text = it }, Modifier.weight(1f), placeholder = { Text("Сообщение") }, maxLines = 4)
             IconButton(onClick = {
                 val outgoing = text.trim()
