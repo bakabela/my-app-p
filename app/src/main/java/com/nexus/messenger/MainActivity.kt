@@ -48,14 +48,14 @@ class MainActivity : ComponentActivity() {
 @Composable
 private fun NexusRoot(activity: ComponentActivity) {
     var signedIn by remember { mutableStateOf(NexusApi.currentUserId() != null) }
-    var profileReady by remember { mutableStateOf(false) }
+    var profileReady by remember { mutableStateOf(NexusApi.isProfileReady(activity)) }
     var selectedTab by remember { mutableStateOf(0) }
     var openedChat by remember { mutableStateOf<String?>(null) }
     MaterialTheme(colorScheme = darkColorScheme(primary = Accent, background = Bg, surface = Panel)) {
         Surface(Modifier.fillMaxSize(), color = Bg) {
             when {
                 !signedIn -> AuthScreen(activity, onSignedIn = { signedIn = true })
-                !profileReady -> ProfileScreen(onSaved = { profileReady = true })
+                !profileReady -> ProfileScreen(activity, onSaved = { profileReady = true })
                 openedChat != null -> ChatScreen(openedChat!!, onBack = { openedChat = null })
                 else -> HomeScreen(
                     selectedTab,
@@ -155,7 +155,7 @@ private fun AuthScreen(activity: ComponentActivity, onSignedIn: () -> Unit) {
 }
 
 @Composable
-private fun ProfileScreen(onSaved: () -> Unit) {
+private fun ProfileScreen(activity: ComponentActivity, onSaved: () -> Unit) {
     val scope = rememberCoroutineScope()
     var username by remember { mutableStateOf("") }
     var display by remember { mutableStateOf("") }
@@ -173,7 +173,7 @@ private fun ProfileScreen(onSaved: () -> Unit) {
         Button(enabled = !busy && display.isNotBlank() && username.length >= 3, onClick = {
             scope.launch {
                 busy = true; error = null
-                try { NexusApi.saveProfile(username, display); onSaved() }
+                try { NexusApi.saveProfile(activity, username, display); onSaved() }
                 catch (e: Exception) { error = e.message ?: "Не удалось сохранить профиль." }
                 finally { busy = false }
             }
